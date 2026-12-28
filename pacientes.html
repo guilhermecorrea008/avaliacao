@@ -70,9 +70,9 @@
 </div>
 
 <div id="v-list" class="view">
-  <div class="small muted" style="text-align:right">versão 30/11a</div>
+  <div class="small muted" style="text-align:right">versão 27/12a</div>
   <div class="row" style="justify-content:space-between"><h1 style="margin:0">Pacientes e sessões</h1>
-    <div class="tabs"><a class="navb" href="admin.html">Szondi</a><a class="navb on" href="#" id="tabP">Pacientes</a><a class="navb" href="#" id="tabC">Catálogo</a><button class="sec" id="lockb" style="margin-left:6px">Bloquear</button></div></div>
+    <div class="tabs"><a class="navb" href="admin.html">Szondi</a><a class="navb" href="agenda.html">Agenda e cobrança</a><a class="navb on" href="#" id="tabP">Pacientes</a><a class="navb" href="#" id="tabC">Catálogo</a><button class="sec" id="lockb" style="margin-left:6px">Bloquear</button></div></div>
   <div class="card" id="hoje" style="display:none"></div>
   <div class="card"><div class="row"><input id="newname" placeholder="Nome do paciente" style="min-width:240px"><button id="add">Adicionar</button></div></div>
   <div class="card" id="gdbox"><b>Google Drive</b> <span class="small muted">– cópia criptografada, para usar no computador e no celular</span>
@@ -164,6 +164,9 @@ const fD=d=>d?new Date(d.length<=10?d+'T12:00':d).toLocaleDateString('pt-BR'):'�
 const fDT=d=>d?new Date(d).toLocaleString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
 const hojeISO=()=>{const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 
+// ligação com agenda.html: só leitura das próximas sessões marcadas lá; esta página nunca grava na agenda
+let AGP={};
+async function agLer(raw){ try{ raw=raw||localStorage.getItem('szag-db'); AGP=raw?((await decObj(CK,JSON.parse(raw))).ocs||{}):{}; }catch(e){ AGP={}; } }
 let CK=null, DB={patients:[],cat:[],delP:[],delC:[]}, curP=null, saving=Promise.resolve();
 const LASTJ=new Map();
 function stamp(){ const now=Date.now(); for(const x of [...DB.patients,...DB.cat]){ const {upd,...y}=x; const j=JSON.stringify(y); if(LASTJ.has(x.id)&&LASTJ.get(x.id)!==j) x.upd=now; else if(!LASTJ.has(x.id)&&!x.upd) x.upd=now; LASTJ.set(x.id,j); } }
@@ -178,8 +181,8 @@ async function unlock(){
   try{ CK=await deriveKey($('pw').value,ub64(PACK.salt)); await decObj(CK,{iv:PACK.iv,ct:PACK.ct});
     const raw=localStorage.getItem('szcl-db'); if(raw) DB=await decObj(CK,JSON.parse(raw));
     SZP=[]; try{ const rz=localStorage.getItem('szgc-db'); if(rz) SZP=((await decObj(CK,JSON.parse(rz))).patients||[]).map(x=>({id:x.id,name:x.name||'',n:(x.rounds||[]).length})); }catch(e){}
-    DB.patients=DB.patients||[]; DB.cat=DB.cat||[]; DB.patients.forEach(migrar); DB.delP=DB.delP||[]; DB.delC=DB.delC||[]; prime();
-    $('pw').value=''; renderList(); view('v-list'); gdRender(); if(gdOn()&&gdTok()) gdSync(); autoPlanilha(false);
+    await agLer(); DB.patients=DB.patients||[]; DB.cat=DB.cat||[]; DB.patients.forEach(migrar); DB.delP=DB.delP||[]; DB.delC=DB.delC||[]; prime();
+    $('pw').value=''; renderList(); view('v-list'); try{ const ir=sessionStorage.getItem('szcl-abrir'); sessionStorage.removeItem('szcl-abrir'); if(ir&&DB.patients.some(p=>p.id===ir)) openPat(ir); }catch(e){} gdRender(); if(gdOn()&&gdTok()) gdSync(); autoPlanilha(false);
   }catch(e){ CK=null; $('lockerr').textContent='Senha incorreta.'; }
   $('unlock').disabled=false; }
 $('unlock').onclick=unlock; $('pw').addEventListener('keydown',e=>{ if(e.key==='Enter') unlock(); });
@@ -205,10 +208,11 @@ function arrumar(p){ const hj=hojeISO(); p.delS=p.delS||[]; const fut=p.sess.fil
   if(p.mat){ p.delS=p.delS.filter(i=>!(i[0]==='d'&&p.mat.some(m=>m.st==='feito'&&'d'+m.feito===i))); const vis=new Set(); p.mat=p.mat.filter(m=>{ const k=m.c+'|'+(m.st==='feito'?'f'+m.feito:'a'); if(vis.has(k)) return false; vis.add(k); return true; });
     p.mat.forEach(m=>{ if(m.st==='feito'&&m.feito<=hj&&!p.sess.some(x=>x.date===m.feito)) p.sess.push({id:'d'+m.feito,date:m.feito,obs:''}); }); }
   { const porDia={}; p.sess=p.sess.filter(x=>{ const o=porDia[x.date]; if(!o){ porDia[x.date]=x; return true; } if(x.obs&&x.obs!==o.obs) o.obs=o.obs?o.obs+'\n'+x.obs:x.obs; p.delS.push(x.id); return false; }); }
-  if(p.prox&&p.freq){ const u=p.sess.reduce((a,x)=>x.date>a?x.date:a,''); let g=0; while(u&&dOf(p.prox)<=u&&g++<400) p.prox=soma(p.prox.length>10?p.prox:p.prox+'T15:00',+p.freq); } }
+  if(p.prox&&p.freq){ const u=p.sess.reduce((a,x)=>x.date>a?x.date:a,''); let g=0; while(u&&dOf(p.prox)<=u&&g++<400) p.prox=soma(p.prox.length>10?p.prox:p.prox+'T15:00',+p.freq); }
+  if(AGP[p.id]){ const u=p.sess.reduce((a,x)=>x.date>a?x.date:a,''), n=AGP[p.id].find(x=>dOf(x)>u); if(n) p.prox=n; } }
 // dia da sessão a registrar: a "próxima sessão" quando ela já chegou; senão nenhuma
 const devida=p=>p.prox?(dOf(p.prox)<=hojeISO()?dOf(p.prox):null):hojeISO();
-const seguinte=p=>{ const d=devida(p); return p.prox?(d?(p.freq?dOf(soma(p.prox,+p.freq)):''):dOf(p.prox)):''; };
+const seguinte=p=>{ const d=devida(p); if(d&&AGP[p.id]){ const n=AGP[p.id].find(x=>dOf(x)>d); if(n) return dOf(n); } return p.prox?(d?(p.freq?dOf(soma(p.prox,+p.freq)):''):dOf(p.prox)):''; };
 const aberto=p=>migrar(p).mat.filter(m=>m.st!=='feito');
 const enr=o=>o&&(o.enredo||o.nota)?`<details class="en"><summary></summary>${o.enredo?`<div class="e">${esc(o.enredo)}</div>`:''}${o.nota?`<div class="e muted">Obs.: ${esc(o.nota)}</div>`:''}</details>`:'';
 const stTag=(m,para)=>m.st==='feito'?`<span class="tag done">trabalhado em ${fD(m.feito)}</span>`:(m.st==='pend'?'<span class="tag pend">pendente – não deu tempo</span> ':'')+`<span class="tag next">${para?'para a sessão de '+fDia(para):'para a próxima sessão'}</span>`;
@@ -270,7 +274,7 @@ function szRender(p){ const z=szDe(p), b=$('versz'); $('pszl').style.display=SZP
 $('psz').onchange=()=>{ if(!curP) return; if($('psz').value) curP.sz=$('psz').value; else delete curP.sz; save(); szRender(curP); };
 const fld=(id,k,f)=>$(id).addEventListener('change',()=>{ if(!curP) return; curP[k]=f?f($(id).value):$(id).value; save(); if(id!=='pnotes'&&id!=='pcont') openPat(curP.id); toast('salvo'); });
 fld('pfreq','freq'); fld('pcont','contato'); fld('pnotes','notas'); fld('pativo','ativo',v=>v==='1');
-$('pprox').onclick=()=>calPick($('pprox'),curP.prox||'',true,v=>{ curP.prox=v; save(); openPat(curP.id); toast('salvo'); });
+$('pprox').onclick=()=>{ if(AGP[curP.id]){ if(confirm('A data deste paciente vem da Agenda. Abrir a Agenda para mudar?')){ try{ sessionStorage.setItem('szag-abrir',curP.id); }catch(e){} saving.then(()=>location.href='agenda.html'); } return; } calPick($('pprox'),curP.prox||'',true,v=>{ curP.prox=v; save(); openPat(curP.id); toast('salvo'); }); };
 $('sdate').onclick=$('sdate2').onclick=e=>{ e.preventDefault(); calPick(e.target,SDATE||devida(curP)||hojeISO(),false,v=>{ SDATE=v; openPat(curP.id); },hojeISO()); };
 $('sobs').addEventListener('change',()=>{ if(curP){ curP.rasc=$('sobs').value; save(); } });
 $('sord').onclick=e=>{ e.preventDefault(); localStorage.setItem('szcl-sord',localStorage.getItem('szcl-sord')==='asc'?'desc':'asc'); openPat(curP.id); };
@@ -420,6 +424,7 @@ function gdStat(t,c){ const e=$('gdstat'); e.textContent=t; e.className='pill '+
 const pendTxt=()=>localStorage.getItem('szcl-pend')?'⚠ alterações ainda não enviadas – ':'';
 function gdScript(){ return new Promise((ok,no)=>{ if(window.google&&google.accounts&&google.accounts.oauth2) return ok(); let s=document.getElementById('gsi'); if(!s){ s=document.createElement('script'); s.id='gsi'; s.src='https://accounts.google.com/gsi/client'; s.async=true; document.head.appendChild(s); }
   s.addEventListener('load',()=>ok()); s.addEventListener('error',()=>no(new Error('sem internet?'))); setTimeout(()=>{ if(window.google&&google.accounts) ok(); },4000); }); }
+window.addEventListener('storage',async e=>{ if(e.key==='szag-db'&&CK&&e.newValue){ await agLer(e.newValue); if($('v-list').classList.contains('on')) renderList(); } });
 setTimeout(()=>gdScript().catch(()=>{}),50);
 function gdLogin(){ if(!window.google||!google.accounts||!google.accounts.oauth2){ gdScript().then(()=>gdStat('clique de novo em "Conectar"','wait')).catch(e=>gdStat(e.message,'bad')); return; }
   if(!GD.tc) GD.tc=google.accounts.oauth2.initTokenClient({client_id:localStorage.getItem('szcl-gid'),scope:'https://www.googleapis.com/auth/drive.file',
